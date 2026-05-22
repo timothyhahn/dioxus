@@ -378,7 +378,23 @@ impl WebviewInstance {
                     return !page_loaded;
                 }
 
-                // External links always open somewhere else. Prevents the webview from navigating
+                // If the app provided a navigation handler, it has final
+                // say. This must be consulted BEFORE the http(s) intercept
+                // below — otherwise the handler is unreachable for the
+                // exact URLs an iframe-based UI needs to allow, which is
+                // the case PR #5531 was meant to cover (the merged
+                // re-ordering accidentally reversed it).
+                if let Some(handler) = navigation_handler.as_ref() {
+                    return handler(&var);
+                }
+
+                // Default for apps with no handler: http(s)/mailto open in
+                // the system browser; the webview itself never navigates
+                // away from its own document. Iframe sub-frame loads also
+                // trip this on webkit2gtk (wry's `connect_decide_policy`
+                // fires for sub-frames), so apps that embed cross-origin
+                // iframes must opt in by setting a navigation handler
+                // that returns true for the iframe URLs.
                 if var.starts_with("http://")
                     || var.starts_with("https://")
                     || var.starts_with("mailto:")
@@ -387,9 +403,8 @@ impl WebviewInstance {
                     return false;
                 }
 
-                // By default, external links are allowed. This keeps things like iframes working.
-                // However, users can customize this to allow/disallow domains/routes/patterns.
-                navigation_handler.as_ref().map(|f| f(&var)).unwrap_or(true)
+                // Other schemes: allow by default.
+                true
             })
             .with_asynchronous_custom_protocol(String::from("dioxus"), request_handler);
 
